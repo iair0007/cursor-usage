@@ -3,6 +3,7 @@
 
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createCipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -1349,6 +1350,43 @@ test('normalizeManualToken accepts cookie value, pair, :: form, bare JWT', () =>
   assert.equal(authCore.normalizeManualToken(jwt), `user_9%3A%3A${jwt}`);
   assert.equal(authCore.normalizeManualToken('garbage'), null);
 });
+{
+  const jwt = fakeJwt({ sub: 'auth0|user_7' });
+  const safeStorageValue = (version, ciphertext) =>
+    `cursor-safe-storage:v1:${Buffer.concat([Buffer.from(version), ciphertext]).toString('base64')}`;
+  const cbcEncrypt = (secret, iterations) => {
+    const cipher = createCipheriv('aes-128-cbc', pbkdf2Sync(secret, 'saltysalt', iterations, 16, 'sha1'), Buffer.alloc(16, 0x20));
+    return Buffer.concat([cipher.update(jwt, 'utf8'), cipher.final()]);
+  };
+
+  test('parseSafeStorageValue reads the version tag and rejects other values', () => {
+    const blob = authCore.parseSafeStorageValue(safeStorageValue('v11', Buffer.from('abc')));
+    assert.equal(blob.version, 'v11');
+    assert.equal(blob.ciphertext.toString(), 'abc');
+    assert.equal(authCore.isSafeStorageValue(jwt), false);
+    assert.equal(authCore.parseSafeStorageValue(jwt), null);
+    assert.equal(authCore.parseSafeStorageValue(safeStorageValue('xyz', Buffer.from('abc'))), null);
+  });
+
+  test('decryptSafeStorageBlob: AES-128-CBC (macOS keychain, Linux keyring and basic_text)', () => {
+    for (const [secret, iterations] of [['master-pw', 1003], ['peanuts', 1]]) {
+      const blob = authCore.parseSafeStorageValue(safeStorageValue('v10', cbcEncrypt(secret, iterations)));
+      assert.equal(authCore.decryptSafeStorageBlob(blob, authCore.deriveCbcKey(secret, iterations)), jwt);
+    }
+    const blob = authCore.parseSafeStorageValue(safeStorageValue('v10', cbcEncrypt('master-pw', 1003)));
+    assert.equal(authCore.decryptSafeStorageBlob(blob, authCore.deriveCbcKey('wrong-pw', 1003)), null);
+  });
+
+  test('decryptSafeStorageBlob: AES-256-GCM (Windows DPAPI-wrapped key)', () => {
+    const key = randomBytes(32);
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    const data = Buffer.concat([cipher.update(jwt, 'utf8'), cipher.final()]);
+    const blob = authCore.parseSafeStorageValue(safeStorageValue('v10', Buffer.concat([nonce, data, cipher.getAuthTag()])));
+    assert.equal(authCore.decryptSafeStorageBlob(blob, { scheme: 'aes-256-gcm', key }), jwt);
+    assert.equal(authCore.decryptSafeStorageBlob(blob, { scheme: 'aes-256-gcm', key: randomBytes(32) }), null);
+  });
+}
 
 console.log('api.toRawEvent');
 test('maps dashboard event shape defensively', () => {

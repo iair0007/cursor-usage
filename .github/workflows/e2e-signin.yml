@@ -65,9 +65,16 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           hdiutil attach cursor-download.dmg -mountpoint /tmp/cursor-dmg -nobrowse -quiet
-          cp -R /tmp/cursor-dmg/Cursor.app "$RUNNER_TEMP/"
+          # The bundle's file name has changed between releases; its contents say
+          # what it calls itself, which is what names the keychain item.
+          export APP=$(find /tmp/cursor-dmg -maxdepth 1 -name '*.app' | head -1)
+          node -p 'const r = process.env.APP + "/Contents/Resources/app";
+            const p = require(r + "/product.json"), k = require(r + "/package.json");
+            JSON.stringify({ app: process.env.APP, nameShort: p.nameShort, nameLong: p.nameLong, name: k.name, productName: k.productName })'
+          bin=$(plutil -extract CFBundleExecutable raw "$APP/Contents/Info.plist")
+          cp -R "$APP" "$RUNNER_TEMP/Cursor.app"
           hdiutil detach /tmp/cursor-dmg -quiet
-          echo "CURSOR_BIN=$RUNNER_TEMP/Cursor.app/Contents/MacOS/Cursor" >> "$GITHUB_ENV"
+          echo "CURSOR_BIN=$RUNNER_TEMP/Cursor.app/Contents/MacOS/$bin" >> "$GITHUB_ENV"
 
       # A throwaway keychain holding Cursor's item, opened up in advance: nobody
       # is there to click the access prompt. The names are the ones the extension
@@ -114,4 +121,9 @@ jobs:
 
       - name: Sign in end to end (macOS, Windows)
         if: runner.os != 'Linux'
-        run: python test/e2e/cursor-signin.py "$CURSOR_BIN" vsix/extension "$RUNNER_TEMP/e2e" || { [ "$RUNNER_OS" = macOS ] && security dump-keychain "$RUNNER_TEMP/e2e.keychain-db" | grep -E '"(svce|acct)"'; exit 1; }
+        run: python test/e2e/cursor-signin.py "$CURSOR_BIN" vsix/extension "$RUNNER_TEMP/e2e"
+
+      # Attributes only, never secrets: shows what Cursor named its items.
+      - name: Keychain item names (macOS)
+        if: always() && runner.os == 'macOS'
+        run: security dump-keychain "$RUNNER_TEMP/e2e.keychain-db" | grep -E '"(svce|acct)"' || true

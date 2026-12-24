@@ -8,7 +8,8 @@ All notable user-facing changes. Earlier releases predate this file; see the
 - **Sign-in works again on Cursor versions that encrypt the token**, on macOS,
   Windows and Linux. The extension now reads Cursor's encryption key from the
   operating system — see *Authentication & privacy* in the README for what it
-  reads and the prompt you may see. Contributed by Damir Bagapov.
+  reads and the prompt you may see. Contributed by Damir Bagapov
+  (bonza) in pull request 28.
 - **A refused keychain prompt stays refused** until you click Refresh, and the
   status bar and dashboard share one prompt.
 - **An unreadable sign-in says so** instead of "Not signed in", with buttons to

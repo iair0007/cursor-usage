@@ -39,8 +39,9 @@ const MAC_ITEM_NOT_FOUND = 44;
 
 const LIBSECRET_APPLICATIONS = ['cursor', 'Cursor'];
 /**
- * `[folder, entry]`. Electron apps inherit Chromium's KWallet names whatever
- * the app is called; the Cursor-named pair covers a build that renames them.
+ * `[folder, entry]`. Cursor 3.36 on KDE creates both pairs, but only the
+ * Chromium one (inherited by every Electron app) opens its token. Don't drop it
+ * for looking generic; the Cursor pair is kept in case another build swaps them.
  */
 const KWALLET_ENTRIES: Array<[string, string]> = [
   ['Chromium Keys', 'Chromium Safe Storage'],

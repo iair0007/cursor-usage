@@ -179,6 +179,19 @@
     h1 { font-size: 1.7rem; }
   }
 
+  /* Release notice above the hero. Ships hidden; the script after it reveals
+     it until its end date. */
+  .banner {
+    background: var(--panel);
+    border-bottom: 2px solid var(--accent);
+    padding: 12px 24px;
+    text-align: center;
+    font-size: 0.95rem;
+  }
+
+  /* The hero's button row, left-aligned under a section's left-aligned text. */
+  #contact .cta-row { justify-content: flex-start; }
+
   footer {
     padding: 40px 0 64px;
     text-align: center;
@@ -191,6 +204,16 @@
 </style>
 </head>
 <body>
+
+<div class="banner" id="fix-banner" role="status" hidden>
+  <strong>Fixed in 0.8.3:</strong> sign-in works again on newer Cursor versions.
+  Update the extension to get the fix.
+  <a href="https://github.com/iair0007/cursor-usage/blob/main/CHANGELOG.md">What changed</a>
+</div>
+<script>
+  // Shown through 8 January 2027 (15 days), then hides itself.
+  if (Date.now() < Date.UTC(2027, 0, 9)) document.getElementById('fix-banner').hidden = false;
+</script>
 
 <div class="wrap">
   <header class="hero">
@@ -309,11 +332,21 @@
     <p class="lead">Everything runs locally. The only network calls are to cursor.com — no proxy server, no separate login. The extension reads the session Cursor already created when you signed in. See the <a href="https://github.com/iair0007/cursor-usage#authentication--privacy">README</a> for the full auth model.</p>
   </section>
 
+  <section id="contact">
+    <h2>Get in touch</h2>
+    <p class="lead">Found a bug, have an idea, or just want to say hi? Both buttons open a new issue on GitHub. You'll need a GitHub account, and what you write is public.</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="https://github.com/iair0007/cursor-usage/issues/new?title=Bug%3A%20&amp;body=%2A%2AWhat%20happened%3F%2A%2A%0A%0A%0A%2A%2AWhat%20did%20you%20expect%3F%2A%2A%0A%0A%0A%2A%2AExtension%20version%3A%2A%2A%0A%2A%2ACursor%20version%3A%2A%2A%0A%2A%2AOperating%20system%3A%2A%2A%0A%0A_This%20issue%20is%20public.%20Please%20don%27t%20paste%20tokens%20or%20other%20secrets._%0A">Report a bug</a>
+      <a class="btn btn-secondary" href="https://github.com/iair0007/cursor-usage/issues/new?title=Message%3A%20&amp;body=_This%20message%20is%20public.%20Please%20don%27t%20include%20private%20details._%0A%0A">Send a message</a>
+    </div>
+  </section>
+
   <footer>
     <div class="links">
       <a href="https://open-vsx.org/extension/iair0007/cursor-usage-dashboard">Open VSX</a>
       <a href="https://github.com/iair0007/cursor-usage">GitHub</a>
       <a href="https://github.com/iair0007/cursor-usage/issues">Issues</a>
+      <a href="#contact">Contact</a>
       <a href="https://github.com/iair0007/cursor-usage/blob/main/LICENSE">MIT License</a>
     </div>
     <div>Cursor Usage Dashboard is an independent, MIT-licensed project — not affiliated with Anysphere or Cursor.</div>

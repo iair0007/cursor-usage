@@ -196,7 +196,7 @@ Everything runs locally — the only network calls are to cursor.com. Auth is re
    | Windows | `Local State` in Cursor's data folder, unwrapped with DPAPI through PowerShell | No prompt. |
    | Linux | GNOME keyring (`secret-tool`) or KWallet (`kwallet-query`) | Possibly a prompt to unlock the keyring. |
 
-   If you say no, the extension does not ask again until you click **Refresh**. To skip this entirely, use option 3; on option 1 failing, the manual token is used.
+   If you say no, the extension does not ask again until you click **Refresh**. A manual token (option 3) is used when the key can't be read, but the IDE session is still tried first, so it does not prevent the first prompt.
 
 2. **Team Admin API key** — run *"Cursor Usage: Set Team Admin API Key"* (Teams/Business plans) for team-wide usage via the official Admin API.
 3. **Manual session token** — run *"Cursor Usage: Set Session Token Manually"* and paste the `WorkosCursorSessionToken` cookie from cursor.com (DevTools → Application → Cookies).

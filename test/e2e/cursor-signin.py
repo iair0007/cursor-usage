@@ -18,7 +18,9 @@ import subprocess
 import sys
 import time
 
-cursor, extension, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
+cursor, work = sys.argv[1], pathlib.Path(sys.argv[3]).resolve()
+# Cursor silently ignores a relative --extensionDevelopmentPath.
+extension = pathlib.Path(sys.argv[2]).resolve()
 user_data = work / 'user-data'
 db_path = user_data / 'User' / 'globalStorage' / 'state.vscdb'
 PREFIX = 'cursor-safe-storage:v1:'

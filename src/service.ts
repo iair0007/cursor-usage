@@ -4,6 +4,8 @@ import {
   getAdminApiKey,
   resolveSession,
 } from './auth';
+import { SignInProblem, describeSignInProblem } from './authCore';
+import { safeStorage } from './safeStorage';
 import {
   ApiError,
   BudgetLookup,
@@ -80,6 +82,8 @@ export interface UsageResult {
   quota?: PlanQuota;
   hardLimit?: number | null;
   note?: string;
+  /** Set with `authMode: 'none'` when Cursor is signed in but unreadable. */
+  signInProblem?: string;
 }
 
 const SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -107,10 +111,22 @@ export class UsageService {
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly log: (msg: string) => void = () => {},
+    private readonly onSignInProblem: (problem: SignInProblem) => void = () => {},
   ) {}
+
+  private signInProblem: SignInProblem | null = null;
+  /** One notification per kind until the user retries, not one per refresh. */
+  private reportedProblems = new Set<string>();
+
+  private problemMessage(): string | undefined {
+    return this.signInProblem ? describeSignInProblem(this.signInProblem, process.platform) : undefined;
+  }
 
   /** Drop cached session and usage after credential changes or manual refresh. */
   invalidateCaches(): void {
+    safeStorage.retry();
+    this.signInProblem = null;
+    this.reportedProblems.clear();
     this.sessionCache = null;
     this.usageCache.clear();
     this.usageInflight.clear();
@@ -191,19 +207,35 @@ export class UsageService {
       return this.sessionCache.session;
     }
 
-    const session = await resolveSession(this.context, this.log);
+    let problem: SignInProblem | null = null;
+    const session = await resolveSession(this.context, this.log, (p) => { problem = p; });
+    // A manual token covers for an unreadable IDE one, so only speak up when
+    // there is nothing to sign in with.
+    this.signInProblem = session ? null : problem;
+    const failed = this.signInProblem as SignInProblem | null;
+    if (failed && !this.reportedProblems.has(failed.kind)) {
+      this.reportedProblems.add(failed.kind);
+      this.onSignInProblem(failed);
+    }
     this.sessionCache = { session, fetchedAt: Date.now() };
     this.log(session
       ? `Session resolved (source: ${session.source}, user: ${session.userId}${session.email ? `, email: ${session.email}` : ''})`
-      : 'No Cursor session found (state.vscdb unreadable or missing token, no manual token stored)');
+      : failed
+        ? `Cursor sign-in found but not readable (${failed.kind}, ${failed.format}); no manual token stored`
+        : 'No Cursor session found (state.vscdb unreadable or missing token, no manual token stored)');
     return session;
   }
 
-  async getStatus(): Promise<{ authMode: 'admin' | 'session' | 'none'; email?: string }> {
+  /** The dashboard's Refresh button: ask the OS secret store again. */
+  retrySignIn(): void {
+    if (this.signInProblem) this.invalidateCaches();
+  }
+
+  async getStatus(): Promise<{ authMode: 'admin' | 'session' | 'none'; email?: string; signInProblem?: string }> {
     if (await getAdminApiKey(this.context)) return { authMode: 'admin' };
     const session = await this.getSession();
     if (session) return { authMode: 'session', email: session.email };
-    return { authMode: 'none' };
+    return { authMode: 'none', signInProblem: this.problemMessage() };
   }
 
   /**
@@ -225,7 +257,7 @@ export class UsageService {
     }
 
     const session = await this.getSession();
-    if (!session) return { events: [], authMode: 'none' };
+    if (!session) return { events: [], authMode: 'none', signInProblem: this.problemMessage() };
 
     const quota = await this.quota(session);
     const { start, end } = billingCycleWindow(quota ?? undefined);
@@ -370,7 +402,7 @@ export class UsageService {
       };
     }
 
-    return { events: [], authMode: 'none' };
+    return { events: [], authMode: 'none', signInProblem: this.problemMessage() };
   }
 
   /**

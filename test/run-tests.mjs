@@ -1388,6 +1388,133 @@ test('normalizeManualToken accepts cookie value, pair, :: form, bare JWT', () =>
   });
 }
 
+console.log('safeStorage reader');
+{
+  const { createSafeStorageReader } = await loadTs('src/safeStorage.ts', 'safeStorage.mjs');
+  const jwt = fakeJwt({ sub: 'auth0|user_7' });
+  const sealed = (version, body) =>
+    `cursor-safe-storage:v1:${Buffer.concat([Buffer.from(version), body]).toString('base64')}`;
+  const cbc = (version, secret, iterations) => {
+    const cipher = createCipheriv('aes-128-cbc', pbkdf2Sync(secret, 'saltysalt', iterations, 16, 'sha1'), Buffer.alloc(16, 0x20));
+    return sealed(version, Buffer.concat([cipher.update(jwt, 'utf8'), cipher.final()]));
+  };
+  const ok = (stdout) => ({ code: 0, stdout });
+  const missing = { code: 'ENOENT', stdout: '' };
+  // `answer` stands in for the OS; `calls` records what it was asked.
+  const reader = (platform, answer, readFile = () => '') => {
+    const calls = [];
+    const r = createSafeStorageReader({
+      platform,
+      readFile,
+      run: async (file, args, env) => {
+        calls.push([file, ...args].join(' '));
+        return answer(file, args, env) ?? missing;
+      },
+    });
+    return { calls, retry: r.retry, read: (stored) => r.read(stored, '/u/User/globalStorage/state.vscdb', () => {}) };
+  };
+
+  test('a plaintext JWT passes through without touching any secret store', async () => {
+    const r = reader('darwin', () => null);
+    assert.deepEqual(await r.read(jwt), { token: jwt });
+    assert.equal(r.calls.length, 0);
+  });
+
+  test('a refused keychain prompt is asked once, until the user retries', async () => {
+    const r = reader('darwin', () => ({ code: 128, stdout: '' }));
+    const stored = cbc('v10', 'master-pw', 1003);
+    assert.equal((await r.read(stored)).problem.kind, 'locked');
+    await r.read(stored);
+    // Also one call: refusing the first account must not move on to the second.
+    assert.equal(r.calls.length, 1);
+    r.retry();
+    await r.read(stored);
+    assert.equal(r.calls.length, 2);
+  });
+
+  test('simultaneous reads share one keychain prompt', async () => {
+    const r = reader('darwin', () => ok('master-pw\n'));
+    const stored = cbc('v10', 'master-pw', 1003);
+    const both = await Promise.all([r.read(stored), r.read(stored)]);
+    assert.deepEqual(both, [{ token: jwt }, { token: jwt }]);
+    await r.read(stored);
+    assert.equal(r.calls.length, 1);
+  });
+
+  test('macOS tries the second keychain account when the first does not exist', async () => {
+    const r = reader('darwin', (file, args) => (args.includes('Cursor Key') ? { code: 44, stdout: '' } : ok('master-pw')));
+    assert.deepEqual(await r.read(cbc('v10', 'master-pw', 1003)), { token: jwt });
+  });
+
+  test('Linux keeps trying until a keyring entry actually opens the token', async () => {
+    const r = reader('linux', (file, args) => (file === 'secret-tool' ? ok(args[2] === 'cursor' ? 'stale' : 'right') : null));
+    assert.deepEqual(await r.read(cbc('v11', 'right', 1)), { token: jwt });
+  });
+
+  test('KWallet: Chromium entry names, and the missing-entry sentence is not a secret', async () => {
+    const r = reader('linux', (file, args) => {
+      if (file !== 'kwallet-query') return null;
+      return args.includes('Chromium Keys') ? ok('a2RlLXNlY3JldA==') : ok('Failed to read entry from the wallet.\n');
+    });
+    assert.deepEqual(await r.read(cbc('v11', 'a2RlLXNlY3JldA==', 1)), { token: jwt });
+
+    const none = reader('linux', (file) => (file === 'kwallet-query' ? ok('Failed to read entry.\n') : null));
+    assert.equal((await none.read(cbc('v11', 'x', 1))).problem.kind, 'locked');
+  });
+
+  test('Linux without a keyring (v10) needs no commands', async () => {
+    const r = reader('linux', () => null);
+    assert.deepEqual(await r.read(cbc('v10', 'peanuts', 1)), { token: jwt });
+    assert.equal(r.calls.length, 0);
+  });
+
+  test('Windows unwraps the Local State key with DPAPI and opens AES-256-GCM', async () => {
+    const key = randomBytes(32);
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    const data = Buffer.concat([cipher.update(jwt, 'utf8'), cipher.final()]);
+    const stored = sealed('v10', Buffer.concat([nonce, data, cipher.getAuthTag()]));
+    const wrapped = Buffer.from('DPAPIblob').toString('base64');
+    let localState = '';
+    const r = reader(
+      'win32',
+      (file, args, env) => {
+        assert.equal(env.CURSOR_USAGE_DPAPI_BLOB, Buffer.from('blob').toString('base64'));
+        return ok(`${key.toString('base64')}\r\n`);
+      },
+      (file) => {
+        localState = file;
+        return JSON.stringify({ os_crypt: { encrypted_key: wrapped } });
+      },
+    );
+    assert.deepEqual(await r.read(stored), { token: jwt });
+    assert.equal(localState, path.join('/u', 'Local State'));
+  });
+
+  test('a key that does not fit, and a format from the future, are told apart', async () => {
+    const wrong = reader('darwin', () => ok('not-the-password'));
+    assert.equal((await wrong.read(cbc('v10', 'master-pw', 1003))).problem.kind, 'undecryptable');
+
+    const future = reader('darwin', () => null);
+    assert.deepEqual(await future.read('cursor-safe-storage:v2:AAAA'), {
+      problem: { kind: 'unknown-format', format: 'cursor-safe-storage:v2' },
+    });
+    assert.equal(future.calls.length, 0);
+  });
+
+  test('the pre-filled issue carries the format tag and nothing from the token', () => {
+    const secret = 'cursor-safe-storage:v2:SECRETBYTES';
+    const format = authCore.storedTokenFormat(secret);
+    const url = authCore.signInIssueUrl(
+      { kind: 'unknown-format', format },
+      { extension: '0.8.2', editor: 'Cursor 1.0.0', platform: 'darwin' },
+    );
+    assert.equal(authCore.storedTokenFormat('SECRETBYTES'), 'unrecognised');
+    assert.doesNotMatch(url, /SECRETBYTES|\+/);
+    assert.match(decodeURIComponent(url), /Stored format: cursor-safe-storage:v2\n/);
+  });
+}
+
 console.log('api.toRawEvent');
 test('maps dashboard event shape defensively', () => {
   const raw = api.toRawEvent({

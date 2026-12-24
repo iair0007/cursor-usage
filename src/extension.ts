@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { setApiLogger } from './api';
+import { SignInProblem, describeSignInProblem, signInIssueUrl } from './authCore';
 import { storeAdminApiKey, storeManualSessionToken, clearStoredCredentials } from './auth';
 import { clearConversationTitleCache } from './conversations';
 import { DashboardPanel } from './panel';
@@ -14,7 +15,7 @@ export function activate(context: vscode.ExtensionContext): void {
   setApiLogger(log);
   log('Extension activated');
 
-  const service = new UsageService(context, log);
+  const service = new UsageService(context, log, (problem) => void warnSignInProblem(context, problem));
   const statusBar = new UsageStatusBar(service);
   context.subscriptions.push(statusBar);
 
@@ -94,6 +95,28 @@ export function activate(context: vscode.ExtensionContext): void {
       void statusBar.refresh();
     }),
   );
+}
+
+/** Says so out loud when a Cursor update breaks sign-in, rather than looking signed out. */
+async function warnSignInProblem(context: vscode.ExtensionContext, problem: SignInProblem): Promise<void> {
+  const pick = await vscode.window.showWarningMessage(
+    `Cursor Usage: ${describeSignInProblem(problem, process.platform)}`,
+    'Retry',
+    'Set Token Manually',
+    'Report Issue',
+  );
+  if (pick === 'Retry') {
+    await vscode.commands.executeCommand('cursorUsage.refresh');
+  } else if (pick === 'Set Token Manually') {
+    await vscode.commands.executeCommand('cursorUsage.setSessionToken');
+  } else if (pick === 'Report Issue') {
+    const url = signInIssueUrl(problem, {
+      extension: String(context.extension.packageJSON.version),
+      editor: `${vscode.env.appName} ${vscode.version}`,
+      platform: process.platform,
+    });
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+  }
 }
 
 export function deactivate(): void {}

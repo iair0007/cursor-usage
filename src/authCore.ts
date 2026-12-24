@@ -97,6 +97,53 @@ export function decryptSafeStorageBlob(blob: SafeStorageBlob, key: SafeStorageKe
   }
 }
 
+/** Why a stored Cursor sign-in could not be turned into a usable token. */
+export interface SignInProblem {
+  /** locked: no key available. undecryptable: no key fits. unknown-format: Cursor changed it. */
+  kind: 'locked' | 'undecryptable' | 'unknown-format';
+  /** The storage scheme's tag only — never any part of the token. */
+  format: string;
+}
+
+export function storedTokenFormat(value: string): string {
+  return /^cursor-safe-storage:v\d{1,3}(?=:)/.exec(value)?.[0] ?? 'unrecognised';
+}
+
+export function describeSignInProblem(problem: SignInProblem, platform: string): string {
+  if (problem.kind !== 'locked') {
+    return "Can't read the sign-in this Cursor version stores. Please report it, or set a session token manually.";
+  }
+  const hint = platform === 'darwin'
+    ? 'Allow access to "Cursor Safe Storage" when macOS asks, then click Refresh.'
+    : platform === 'linux'
+      ? 'Unlock your keyring (GNOME keyring also needs the secret-tool command), then click Refresh.'
+      : 'Click Refresh to try again.';
+  return `Couldn't unlock your Cursor sign-in. ${hint} Or set a session token manually.`;
+}
+
+/** A pre-filled GitHub issue the user reviews before sending. Holds no token or account data. */
+export function signInIssueUrl(
+  problem: SignInProblem,
+  env: { extension: string; editor: string; platform: string },
+): string {
+  // encodeURIComponent, not URLSearchParams: its "+" for a space comes out
+  // literally once VS Code has re-encoded the URI.
+  const fields = {
+    title: `Can't read Cursor sign-in (${problem.kind}, ${env.platform})`,
+    body: [
+      `- Extension: ${env.extension}`,
+      `- Editor: ${env.editor}`,
+      `- Platform: ${env.platform}`,
+      `- Problem: ${problem.kind}`,
+      `- Stored format: ${problem.format}`,
+      '',
+      'Anything else (Linux desktop, keyring, what changed recently):',
+    ].join('\n'),
+  };
+  const query = Object.entries(fields).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  return `https://github.com/iair0007/cursor-usage/issues/new?${query}`;
+}
+
 /**
  * Accepts what a user might paste for the manual fallback: the raw cookie
  * value (`user_x%3A%3Aey...` or `user_x::ey...`), a `name=value` pair, or a

@@ -3,6 +3,17 @@
 All notable user-facing changes. Earlier releases predate this file; see the
 [commit history](https://github.com/iair0007/cursor-usage/commits/main) for those.
 
+## Unreleased
+
+- **Sign-in works again on Cursor versions that encrypt the token**, on macOS,
+  Windows and Linux. The extension now reads Cursor's encryption key from the
+  operating system — see *Authentication & privacy* in the README for what it
+  reads and the prompt you may see. Contributed by Damir Bagapov.
+- **A refused keychain prompt stays refused** until you click Refresh, and the
+  status bar and dashboard share one prompt.
+- **An unreadable sign-in says so** instead of "Not signed in", with buttons to
+  retry, set a token by hand, or report it.
+
 ## 0.8.0 — 2026-08-20
 
 A full review pass over this release before publishing it. Everything below

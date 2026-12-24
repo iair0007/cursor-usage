@@ -4054,7 +4054,7 @@ async function load() {
     };
 
     if (usage.authMode === 'none') {
-      showAlert('warn', `${takePendingNotice()}Not signed in. Open Cursor while logged into your account, or run "Cursor Usage: Set Session Token Manually" from the command palette.`);
+      showAlert('warn', `${takePendingNotice()}${usage.signInProblem || 'Not signed in. Open Cursor while logged into your account, or run "Cursor Usage: Set Session Token Manually" from the command palette.'}`);
       render();
       return;
     }
@@ -5695,13 +5695,18 @@ async function init() {
     $('authLabel').textContent = {
       session: status.email ? `Signed in as ${status.email} (Cursor session)` : 'Signed in via Cursor',
       admin: 'Team Admin API',
-      none: 'Sign into Cursor to load data',
+      none: status.signInProblem ? 'Cursor sign-in unreadable' : 'Sign into Cursor to load data',
     }[status.authMode] || '';
   } catch {
     $('authLabel').textContent = '';
   }
 
-  $('refreshBtn').addEventListener('click', load);
+  $('refreshBtn').addEventListener('click', async () => {
+    // Only an explicit click retries a refused keychain prompt; load() alone
+    // also runs on every filter change.
+    await rpc('retryAuth').catch(() => {});
+    load();
+  });
   $('exportBtn').addEventListener('click', exportCsv);
 
   // Only meaningful inside the VS Code webview — a tab opened this way is

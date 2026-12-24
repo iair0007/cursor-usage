@@ -90,10 +90,10 @@ export class UsageStatusBar {
       const result = await this.service.getStatusBarUsage({ mode: periodMode, periodDays });
 
       if (result.authMode === 'none') {
-        this.item.text = '$(graph) Cursor Usage';
+        this.item.text = result.signInProblem ? '$(warning) Cursor Usage' : '$(graph) Cursor Usage';
         const authTooltip = new vscode.MarkdownString(undefined, true);
         authTooltip.appendMarkdown(
-          'Cursor Usage: sign into Cursor (or set a session token) to load data.',
+          `Cursor Usage: ${result.signInProblem ?? 'sign into Cursor (or set a session token) to load data.'}`,
         );
         statusBarTooltipFooter(authTooltip);
         this.item.tooltip = authTooltip;

@@ -45,6 +45,9 @@ export class RpcDispatcher {
     switch (method) {
       case 'status':
         return this.service.getStatus();
+      case 'retryAuth':
+        this.service.retrySignIn();
+        return { ok: true };
       case 'usage': {
         const start = Number(params.startDate);
         const end = Number(params.endDate);

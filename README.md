@@ -187,6 +187,17 @@ A random access token is generated per IDE session and handed to the tab in its 
 Everything runs locally — the only network calls are to cursor.com. Auth is resolved in this order:
 
 1. **Cursor IDE session (default, zero setup)** — Cursor stores your session token in its local `state.vscdb` database when you sign in. The extension reads it *read-only*, preferring the native `sqlite3` CLI (streams from disk, so it works even on multi-GB databases) with a bundled WebAssembly SQLite fallback for small files.
+
+   **Encrypted sign-in.** Newer Cursor versions encrypt that token. To read it, the extension asks your operating system for Cursor's own encryption key, decrypts the token in memory, and keeps the key only until you close the window. Nothing is written back.
+
+   | OS | Where the key comes from | What you might see |
+   |---|---|---|
+   | macOS | Keychain item `Cursor Safe Storage`, via the `security` command | A keychain prompt. **Allow** grants it for this run of Cursor. **Always Allow** stops the prompts, but also lets any program that runs `security` read that key without asking. The key protects everything Cursor stores encrypted, not only this token. |
+   | Windows | `Local State` in Cursor's data folder, unwrapped with DPAPI through PowerShell | No prompt. |
+   | Linux | GNOME keyring (`secret-tool`) or KWallet (`kwallet-query`) | Possibly a prompt to unlock the keyring. |
+
+   If you say no, the extension does not ask again until you click **Refresh**. A manual token (option 3) is used when the key can't be read, but the IDE session is still tried first, so it does not prevent the first prompt.
+
 2. **Team Admin API key** — run *"Cursor Usage: Set Team Admin API Key"* (Teams/Business plans) for team-wide usage via the official Admin API.
 3. **Manual session token** — run *"Cursor Usage: Set Session Token Manually"* and paste the `WorkosCursorSessionToken` cookie from cursor.com (DevTools → Application → Cookies).
 
@@ -194,6 +205,8 @@ Secrets are stored in VS Code SecretStorage (your OS keychain), never in setting
 
 ## Troubleshooting
 
+- **"Couldn't unlock your Cursor sign-in"** — click **Refresh** and allow access when asked. On Linux with GNOME keyring, install `secret-tool` (`sudo apt install libsecret-tools` on Debian and Ubuntu).
+- **"Can't read the sign-in this Cursor version stores"** — Cursor probably changed how it saves the token. Click **Report Issue** on the warning; it opens a pre-filled GitHub issue, with no token or account details, for you to review and send. A manual session token works meanwhile.
 - **"Not signed in" but you are** — make sure you're logged into Cursor itself (Settings → Account). As a last resort, set a session token manually (see above).
 - **Huge `state.vscdb`** — the extension reads it with the `sqlite3` CLI, which handles multi-GB files. `sqlite3` ships preinstalled on macOS and virtually every Linux distro; on Windows it's usually present too (`winget install SQLite.SQLite` otherwise). If the logs show `Skipping WASM SQLite fallback ... too large for sql.js`, install the CLI and reload the window.
 - **Something looks off** — run `Cursor Usage: Show Logs` and check the output channel.

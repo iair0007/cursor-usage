@@ -7,10 +7,12 @@ import initSqlJs from 'sql.js';
 import {
   CursorSession,
   buildCookieValue,
+  SignInProblem,
   decodeJwtPayload,
   normalizeManualToken,
   userIdFromSub,
 } from './authCore';
+import { safeStorage } from './safeStorage';
 
 export { CursorSession } from './authCore';
 
@@ -183,6 +185,7 @@ export async function readItemTableValues(
 export async function resolveSession(
   context: vscode.ExtensionContext,
   log: Logger = noop,
+  onProblem: (problem: SignInProblem) => void = () => {},
 ): Promise<CursorSession | null> {
   const wasmDir = path.join(context.extensionUri.fsPath, 'media');
 
@@ -194,8 +197,14 @@ export async function resolveSession(
       log,
     );
     if (!values) continue;
-    const token = values.get('cursorAuth/accessToken');
-    if (!token) continue;
+    const stored = values.get('cursorAuth/accessToken');
+    if (!stored) continue;
+    const read = await safeStorage.read(stored, dbPath, log);
+    if ('problem' in read) {
+      onProblem(read.problem);
+      continue;
+    }
+    const { token } = read;
     const payload = decodeJwtPayload(token);
     if (!payload?.sub) continue;
     if (payload.exp && payload.exp * 1000 < Date.now()) {

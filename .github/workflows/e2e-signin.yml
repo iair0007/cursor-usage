@@ -1,0 +1,117 @@
+# Runs a real, current Cursor on each OS with a fake sign-in: Cursor encrypts it,
+# the packaged extension has to open it. Run it by hand (Actions → Sign-in E2E)
+# to check that a new Cursor release has not broken sign-in.
+name: Sign-in E2E
+
+on:
+  pull_request:
+    paths:
+      - src/auth.ts
+      - src/authCore.ts
+      - src/safeStorage.ts
+      - test/e2e/**
+      - .github/workflows/e2e-signin.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signin:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux-x64 }
+          - { os: macos-latest, platform: darwin-arm64 }
+          - { os: windows-latest, platform: win32-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Package the extension
+        run: |
+          npm ci
+          npm run package -- -o e2e.vsix
+          python -m zipfile -e e2e.vsix vsix || python3 -m zipfile -e e2e.vsix vsix
+
+      - name: Download the current Cursor
+        run: |
+          key=downloadUrl
+          if [ "$RUNNER_OS" = Linux ]; then key=debUrl; fi
+          info=$(curl -fsSL https://api2.cursor.sh/updates/api/download/stable/${{ matrix.platform }}/cursor)
+          echo "$info"
+          url=$(node -p "JSON.parse(process.argv[1]).$key" "$info")
+          curl -fsSL -o "cursor-download.${url##*.}" "$url"
+
+      - name: Install Cursor (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            ./cursor-download.deb gnome-keyring libsecret-tools xvfb dbus-x11 sqlite3
+          echo "CURSOR_BIN=/usr/share/cursor/cursor" >> "$GITHUB_ENV"
+
+      - name: Install Cursor (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach cursor-download.dmg -mountpoint /tmp/cursor-dmg -nobrowse -quiet
+          cp -R /tmp/cursor-dmg/Cursor.app "$RUNNER_TEMP/"
+          hdiutil detach /tmp/cursor-dmg -quiet
+          echo "CURSOR_BIN=$RUNNER_TEMP/Cursor.app/Contents/MacOS/Cursor" >> "$GITHUB_ENV"
+
+      # A throwaway keychain holding Cursor's item, opened up in advance: nobody
+      # is there to click the access prompt. The names are the ones the extension
+      # looks for, so it only passes if Cursor really uses them.
+      - name: Prepare the keychain (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          kc="$RUNNER_TEMP/e2e.keychain-db"
+          security create-keychain -p e2e "$kc"
+          security set-keychain-settings "$kc"
+          security unlock-keychain -p e2e "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          security add-generic-password -s "Cursor Safe Storage" -a "Cursor Key" -w "$(openssl rand -base64 16)" -A "$kc"
+          team=$(codesign -dv --verbose=4 "$RUNNER_TEMP/Cursor.app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+          security set-generic-password-partition-list -s "Cursor Safe Storage" \
+            -S "apple-tool:,apple:,teamid:$team" -k e2e "$kc" > /dev/null
+
+      - name: Install Cursor (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath .\cursor-download.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/MERGETASKS=!runcode'
+          $exe = Get-ChildItem "$env:ProgramFiles\cursor\Cursor.exe", "$env:LOCALAPPDATA\Programs\cursor\Cursor.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'Cursor.exe not found after install' }
+          "CURSOR_BIN=$($exe.FullName)" >> $env:GITHUB_ENV
+
+      # The token is fake; a reachable server would reject it and sign Cursor out.
+      - name: Cut Cursor off from its servers
+        run: |
+          line='127.0.0.1 api2.cursor.sh api3.cursor.sh api4.cursor.sh api5.cursor.sh api.cursor.sh repo42.cursor.sh authentication.cursor.sh cursor.com www.cursor.com'
+          if [ "$RUNNER_OS" = Windows ]; then
+            printf '\r\n%s\r\n' "$line" >> /c/Windows/System32/drivers/etc/hosts
+          else
+            echo "$line" | sudo tee -a /etc/hosts > /dev/null
+          fi
+
+      - name: Sign in end to end (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dbus-run-session -- bash -c '
+            echo -n e2e | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            XDG_CURRENT_DESKTOP=GNOME xvfb-run -a python3 test/e2e/cursor-signin.py "$CURSOR_BIN" vsix/extension "$RUNNER_TEMP/e2e"'
+
+      - name: Sign in end to end (macOS, Windows)
+        if: runner.os != 'Linux'
+        run: python test/e2e/cursor-signin.py "$CURSOR_BIN" vsix/extension "$RUNNER_TEMP/e2e" || { [ "$RUNNER_OS" = macOS ] && security dump-keychain "$RUNNER_TEMP/e2e.keychain-db" | grep -E '"(svce|acct)"'; exit 1; }

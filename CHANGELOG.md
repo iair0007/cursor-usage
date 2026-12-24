@@ -3,7 +3,7 @@
 All notable user-facing changes. Earlier releases predate this file; see the
 [commit history](https://github.com/iair0007/cursor-usage/commits/main) for those.
 
-## Unreleased
+## 0.8.3 — 2026-12-24
 
 - **Sign-in works again on Cursor versions that encrypt the token**, on macOS,
   Windows and Linux. The extension now reads Cursor's encryption key from the

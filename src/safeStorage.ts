@@ -157,6 +157,7 @@ export function createSafeStorageReader(deps: SafeStorageDeps) {
       const token = openWith(blob, key);
       if (token) {
         keys.set(cacheKey, key);
+        log(`Opened the encrypted Cursor sign-in (${deps.platform}, ${blob.version}).`);
         return { token };
       }
     }
